@@ -1697,12 +1697,16 @@ function renderPeople() {
   $('#pd-title').textContent = `${p.name} · ${p.balance > 0.004 ? `deve ${fmt(p.balance)}` : p.balance < -0.004 ? `crédito de ${fmt(-p.balance)}` : 'quite'}`;
   $('#pay-amount').value = p.balance > 0.004 ? p.balance.toFixed(2) : '';
   if (!$('#pay-date').value) $('#pay-date').value = iso(todayLocal());
+  $('#pd-bills').innerHTML = (p.bills || []).filter((b) => b.owed > 0.004).map((b) => `<li data-bill="${b.month}">
+      <span class="grow">${b.month ? `Fatura de ${monthLabel(b.month)}` : 'Fora de fatura'}<br><span class="muted small">parte dela ${fmt(b.owed)}${b.paid > 0.004 ? ` · recebido ${fmt(b.paid)}` : ''}</span></span>
+      ${b.balance > 0.004 ? `<span class="actions"><button type="button" class="btn" data-billpay="${b.balance.toFixed(2)}" title="Registrar que ela pagou o que falta desta fatura">Recebido ${fmt(b.balance)}</button></span>` : '<span class="person-bal pos">paga</span>'}</li>`).join('')
+    || '<li class="muted small">Nenhuma fatura com despesas dela.</li>';
   $('#pd-items').innerHTML = p.items.map((x) => `<tr>
       <td class="date">${brDate(x.date)}</td>
       <td class="desc">${D(x)}${x.installment ? ` <span class="chip">${x.installment}</span>` : ''}${x.scope === 'refund' ? ' <span class="chip">estorno</span>' : ''}<small>${esc(accs[x.accountId]?.name || '')}</small></td>
       <td class="num">${fmt(x.total)}</td><td class="num"><strong>${fmt(x.amount)}</strong></td></tr>`).join('')
     || '<tr><td colspan="4" class="muted">Nenhuma despesa dividida com esta pessoa.</td></tr>';
-  $('#pd-payments').innerHTML = p.payments.map((x) => `<li data-pay="${x.id}"><span class="grow">${brDate(x.date)} · <strong>${fmt(x.amount)}</strong>${x.note ? ` <span class="muted small">${esc(x.note)}</span>` : ''}</span>
+  $('#pd-payments').innerHTML = p.payments.map((x) => `<li data-pay="${x.id}"><span class="grow">${brDate(x.date)} · <strong>${fmt(x.amount)}</strong>${x.billMonth ? ` <span class="chip">fatura ${monthLabel(x.billMonth)}</span>` : ''}${x.note ? ` <span class="muted small">${esc(x.note)}</span>` : ''}</span>
       <span class="actions"><button type="button" class="btn ghost" data-delpay>Remover</button></span></li>`).join('')
     || '<li class="muted small">Nenhum pagamento registrado.</li>';
 }
@@ -1755,6 +1759,17 @@ $('#btn-pay-add').addEventListener('click', async () => {
     $('#pay-note').value = ''; $('#people-msg').textContent = '';
     await peopleChanged();
   } catch (err) { $('#people-msg').textContent = err.message; }
+});
+$('#pd-bills').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-billpay]');
+  if (!btn) return;
+  const billMonth = btn.closest('li[data-bill]').dataset.bill || undefined;
+  btn.disabled = true;
+  try {
+    await api(`/api/people/${peopleDlg.sel}/payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: Number(btn.dataset.billpay), billMonth }) });
+    $('#people-msg').textContent = '';
+    await peopleChanged();
+  } catch (err) { $('#people-msg').textContent = err.message; btn.disabled = false; }
 });
 $('#pd-payments').addEventListener('click', async (e) => {
   const id = e.target.closest('li[data-pay]')?.dataset.pay;

@@ -62,3 +62,39 @@ test('/maria dez: só as despesas das faturas que vencem no mês', async () => {
   assert.match(open, /\/ana_clara out/);
   assert.match(await cmd.run('tudo'), /compra t1/i);
 });
+
+test('/luli pagou nov: registra o que falta da fatura; /luli mostra as fechadas em aberto; mês sem ano é o recente', async () => {
+  const people = [{ id: 'p1', name: 'Luli' }];
+  const paid = [];
+  const item = (id, amount) => ({ id, date: '2026-11-01', description: `compra ${id}`, total: amount, amount });
+  const bills = () => [
+    { month: '2026-12', owed: 20, paid: 0, balance: 20 },
+    { month: '2026-11', owed: 30, paid: paid.reduce((s, x) => s + x.amount, 0), balance: 30 - paid.reduce((s, x) => s + x.amount, 0) },
+  ];
+  const cmds = botCommands({
+    today: () => '2026-12-07',
+    listPeople: async () => people,
+    listBills: async () => [{ account: { id: 'c1' }, bills: [{ id: 'b11', dueDate: '2026-11-05' }], open: { dueDate: '2026-12-15' } }],
+    billTransactions: async (_, billId) => (billId === 'open' ? [{ id: 't2' }] : [{ id: 't1' }]),
+    peopleSummary: async () => people.map((p) => {
+      const b = bills();
+      const balance = b.reduce((s, x) => s + x.balance, 0);
+      return { ...p, owed: 50, paid: 50 - balance, balance, items: [item('t1', 30), item('t2', 20)], payments: paid, bills: b };
+    }),
+    addPayment: async (personId, x) => { paid.push({ personId, ...x }); },
+  });
+  const luli = await cmds.resolve('luli');
+  const open = await luli.run('');
+  assert.match(open, /A pagar: <b>R\$\s50,00/);
+  assert.match(open, /Faltam pagar<\/b>\nFatura de novembro\/2026 · R\$\s30,00 · \/luli pagou nov/);
+  assert.match(open, /Fatura aberta<\/b> · R\$\s20,00/);
+  assert.match(await luli.run('nov'), /fatura de novembro\/2026[\s\S]*A receber: <b>R\$\s30,00/); // nov = 2026, não 2027
+  const ok = await luli.run('pagou nov');
+  assert.deepEqual(paid, [{ personId: 'p1', amount: 30, billMonth: '2026-11' }]);
+  assert.match(ok, /Recebido <b>R\$\s30,00<\/b>[\s\S]*Ainda a pagar: <b>R\$\s20,00/);
+  assert.match(await luli.run('pagou nov'), /já está paga/);
+  assert.match(await luli.run('nov'), /<b>Paga<\/b> ✅/);
+  assert.doesNotMatch(await luli.run(''), /Faltam pagar/);
+  assert.match(await luli.run('pagou'), /Diga a fatura/);
+  assert.equal(paid.length, 1);
+});

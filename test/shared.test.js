@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMonths, billResolver, monthlyOnOrAfter, weekStatus, monthStatus, todayAllowance, isCardPayment, myNet, ruleKey } from '../public/shared.js';
+import { addMonths, billResolver, monthlyOnOrAfter, weekStatus, monthStatus, todayAllowance, isCardPayment, myNet, personBills, ruleKey } from '../public/shared.js';
 
 test('addMonths limita ao último dia do mês', () => {
   assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
@@ -147,4 +147,16 @@ test('myNet: compra e estorno contam só a sua parte', () => {
   assert.equal(myNet({ direction: 'out', amount: 100, myAmount: 50 }), 50);
   assert.equal(myNet({ direction: 'in', amount: 100, myAmount: 50 }), -50);
   assert.equal(myNet({ direction: 'in', amount: 30 }), -30);
+});
+
+test('personBills: pagamento da fatura abate ela; sem fatura quita as mais antigas; excesso vira crédito', () => {
+  const items = [{ billMonth: '2026-10', amount: 100 }, { billMonth: '2026-11', amount: 80 }, { billMonth: '2026-11', amount: -20 }, { billMonth: '2026-12', amount: 50 }, { amount: 10 }];
+  assert.deepEqual(personBills(items, [{ billMonth: '2026-11', amount: 60 }, { amount: 105 }]), [
+    { month: '2026-12', owed: 50, paid: 0, balance: 50 },
+    { month: '2026-11', owed: 60, paid: 60, balance: 0 },
+    { month: '2026-10', owed: 100, paid: 95, balance: 5 },
+    { month: '', owed: 10, paid: 10, balance: 0 },
+  ]);
+  // pagou a mais numa fatura: o excesso vai para as outras e, no fim, vira crédito na mais nova
+  assert.deepEqual(personBills([{ billMonth: '2026-11', amount: 30 }], [{ billMonth: '2026-11', amount: 50 }]), [{ month: '2026-11', owed: 30, paid: 50, balance: -20 }]);
 });

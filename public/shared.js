@@ -219,3 +219,29 @@ export function tidyDescription(d) {
   s = titleCase(s.replace(/\s+/g, ' ').replace(/[\s\-–·*]+$/, '').trim());
   return s ? prefix + s : orig;
 }
+
+// Saldo da pessoa por fatura (billMonth = mês de vencimento; '' = fora de fatura, ex.: conta corrente).
+// Pagamento com fatura abate aquela fatura (o que sobrar vai para as outras); sem fatura, quita as mais antigas primeiro.
+// items: [{ billMonth, amount }] (estorno negativo), payments: [{ billMonth, amount }] → [{ month, owed, paid, balance }], mais nova primeiro.
+export function personBills(items, payments) {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const by = new Map();
+  const get = (k) => by.get(k) || by.set(k, { month: k, owed: 0, paid: 0 }).get(k);
+  for (const x of items) get(x.billMonth || '').owed += x.amount;
+  let free = 0;
+  for (const x of payments) {
+    if (!x.billMonth) { free += x.amount; continue; }
+    const b = get(x.billMonth);
+    const use = Math.min(x.amount, Math.max(0, b.owed - b.paid));
+    b.paid += use;
+    free += x.amount - use;
+  }
+  const list = [...by.values()].sort((a, b) => a.month.localeCompare(b.month));
+  for (const b of list) {
+    const use = Math.min(free, Math.max(0, b.owed - b.paid));
+    b.paid += use;
+    free -= use;
+  }
+  if (free > 0.004 && list.length) list.at(-1).paid += free; // pagou a mais: crédito na mais nova
+  return list.map((b) => ({ month: b.month, owed: r2(b.owed), paid: r2(b.paid), balance: r2(b.owed - b.paid) })).reverse();
+}

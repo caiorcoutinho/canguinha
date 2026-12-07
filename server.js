@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
-import { billResolver, isCardPayment, monthlyOnOrAfter, ruleKey } from './public/shared.js';
+import { billResolver, isCardPayment, monthlyOnOrAfter, personBills, ruleKey } from './public/shared.js';
 import { demoAccounts, demoTransactions, demoBills } from './lib/demo.js';
 import { createStore, DuplicateError } from './lib/store.js';
 import { createAuth } from './lib/auth.js';
@@ -390,20 +390,34 @@ async function findTransaction(id) {
   return row ? normalizeTransaction(row.raw, { id: row.accountId, kind: row.kind }) : null;
 }
 
+// Mês de vencimento da fatura de cada lançamento de cartão (id → 'YYYY-MM'), pela mesma regra das telas de fatura.
+async function billMonths() {
+  const months = new Map();
+  await Promise.all((await listAccounts(false)).filter((a) => a.kind === 'credit').map(async (acc) => {
+    try {
+      const { tx, summary } = await billData(acc, false);
+      const due = new Map(summary.bills.map((b) => [b.id, b.dueDate.slice(0, 7)]));
+      if (summary.open?.dueDate) due.set('open', summary.open.dueDate.slice(0, 7));
+      for (const t of tx) if (due.has(t.bill)) months.set(t.id, due.get(t.bill));
+    } catch (err) { console.error(`[faturas ${acc.id}]`, err.message); }
+  }));
+  return months;
+}
+
 async function peopleSummary() {
-  const [people, payments, tx] = await Promise.all([store.listPeople(), store.listPayments(), allTransactions().then(categorize)]);
+  const [people, payments, tx, months] = await Promise.all([store.listPeople(), store.listPayments(), allTransactions().then(categorize), billMonths()]);
   const shared = tx.filter((t) => t.shares).sort((a, b) => b.date.localeCompare(a.date));
   return people.map((p) => {
     const items = [];
     for (const t of shared) {
       const sh = t.shares.find((x) => x.personId === p.id);
       const sign = t.direction === 'out' ? 1 : -1; // estorno abate o que a pessoa deve
-      if (sh) items.push({ id: t.id, date: t.date, description: t.description, accountId: t.accountId, installment: t.installment, total: sign * t.amount, amount: sign * sh.amount, scope: t.shareScope });
+      if (sh) items.push({ id: t.id, date: t.date, description: t.description, accountId: t.accountId, installment: t.installment, total: sign * t.amount, amount: sign * sh.amount, scope: t.shareScope, billMonth: months.get(t.id) ?? null });
     }
     const pays = payments.filter((x) => x.personId === p.id);
     const owed = round2(items.reduce((a, x) => a + x.amount, 0));
     const paid = round2(pays.reduce((a, x) => a + x.amount, 0));
-    return { ...p, owed, paid, balance: round2(owed - paid), items, payments: pays };
+    return { ...p, owed, paid, balance: round2(owed - paid), items, payments: pays, bills: personBills(items, pays) };
   });
 }
 
@@ -792,7 +806,9 @@ async function handleApi(req, res, url) {
       const date = body.date || todayIso();
       if (!ISO_DATE.test(date)) throw new HttpError(400, 'Data inválida');
       const note = body.note ? String(body.note).slice(0, 120) : null;
-      return send(res, 201, { id: await store.addPayment(personId, date, amount, note) });
+      const billMonth = body.billMonth || null;
+      if (billMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(billMonth)) throw new HttpError(400, 'Fatura inválida');
+      return send(res, 201, { id: await store.addPayment(personId, date, amount, note, billMonth) });
     }
   }
   // { shares: [{ personId, amount }], scope: 'tx' | 'purchase' } — lista vazia remove a divisão
@@ -906,6 +922,7 @@ if (process.env.TELEGRAM_BOT_TOKEN) {
     listCategories: () => store.listCategories(),
     listPeople: () => store.listPeople(),
     peopleSummary,
+    addPayment: (personId, { amount, billMonth, note }) => store.addPayment(personId, todayIso(), amount, note ?? null, billMonth),
   });
   const bot = startTelegramBot({
     token: process.env.TELEGRAM_BOT_TOKEN.trim(),
