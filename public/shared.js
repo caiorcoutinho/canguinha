@@ -58,10 +58,12 @@ export const isCardPayment = (t) => t.direction === 'in'
 
 // Lançamentos do cartão que contam para metas, com valor líquido (compra +, estorno −). Pagamentos da fatura ficam de fora.
 // Compras divididas com outras pessoas contam só a sua parte (`myAmount`).
+// Valor líquido para você: compra + (só a sua parte, se dividida), estorno − (só a sua parte, se a compra era dividida).
+export const myNet = (t) => (t.direction === 'out' ? 1 : -1) * (t.myAmount ?? t.amount);
 export function spendItems(tx, accountId) {
   return tx
     .filter((t) => t.accountId === accountId && !isCardPayment(t))
-    .map((t) => ({ id: t.id, date: t.date, net: t.direction === 'out' ? (t.myAmount ?? t.amount) : -t.amount, out: t.direction === 'out' }));
+    .map((t) => ({ id: t.id, date: t.date, net: myNet(t), out: t.direction === 'out' }));
 }
 
 // Gasto por semana (seg–dom) nas últimas WEEKS semanas; a última é a atual.

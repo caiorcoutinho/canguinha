@@ -143,7 +143,7 @@ function periodTx() {
   const ids = new Set(selectedAccounts().map((a) => a.id));
   return state.transactions.filter((t) => ids.has(t.accountId) &&
     !(state.excludeInternal && (INTERNAL.test(t.category) || INTERNAL.test(t.description))))
-    .map((t) => state.myShare && t.myAmount != null ? { ...t, amount: t.myAmount, signed: -t.myAmount, fullAmount: t.amount } : t);
+    .map((t) => state.myShare && t.myAmount != null ? { ...t, amount: t.myAmount, signed: (t.direction === 'out' ? -1 : 1) * t.myAmount, fullAmount: t.amount } : t);
 }
 
 // ---------------------------------------------------------------- despesas divididas
@@ -844,14 +844,14 @@ function renderCalDay(id, day) {
   $('#cal-empty').hidden = !!day;
   if (!day) return;
   const rows = state.calTx.filter((t) => t.accountId === id && t.date === day && !G.isCardPayment(t))
-    .map((t) => ({ t, v: t.direction === 'out' ? (t.myAmount ?? t.amount) : -t.amount }))
+    .map((t) => ({ t, v: G.myNet(t) }))
     .sort((a, b) => b.v - a.v);
   const dow = WEEKDAYS[(parse(day).getDay() + 6) % 7];
   $('#cal-day-title').textContent = `${dow}, ${brDate(day)} · ${rows.length} ${rows.length === 1 ? 'lançamento' : 'lançamentos'}`;
   $('#cal-day-body').innerHTML = rows.map(({ t, v }) => `<div class="dl-row">
       <div class="dl-desc">${D(t)}${t.installment ? ` <span class="chip">${t.installment}</span>` : ''}
         <div class="dl-meta">${catChip(t)}${shareChip(t)}</div></div>
-      <div class="dl-val ${v < 0 ? 'pos' : ''}">${v < 0 ? '−' : ''}${fmt(Math.abs(v))}${t.myAmount != null && t.direction === 'out' && t.myAmount !== t.amount ? `<small>de ${fmt(t.amount)}</small>` : ''}</div></div>`).join('')
+      <div class="dl-val ${v < 0 ? 'pos' : ''}">${v < 0 ? '−' : ''}${fmt(Math.abs(v))}${t.myAmount != null && t.myAmount !== t.amount ? `<small>de ${fmt(t.amount)}</small>` : ''}</div></div>`).join('')
     || '<p class="muted small">Nenhum gasto neste dia.</p>';
   $('#cal-day-total').textContent = fmt(rows.reduce((s, r) => s + r.v, 0));
 }
@@ -1295,14 +1295,14 @@ function renderToday() {
   for (const t of recent) (byDay.get(t.date) || byDay.set(t.date, []).get(t.date)).push(t);
   const dayName = (s) => s === today ? 'Hoje' : s === yesterday ? 'Ontem' : `${WEEKDAYS[(parse(s).getDay() + 6) % 7]}, ${brDate(s).slice(0, 5)}`;
   $('#today-recent').innerHTML = [...byDay].map(([day, list]) => {
-    const tot = list.reduce((s, t) => s + (t.direction === 'out' ? (t.myAmount ?? t.amount) : -t.amount), 0);
+    const tot = list.reduce((s, t) => s + G.myNet(t), 0);
     return `<div class="dl-day"><div class="dl-head"><span>${dayName(day)}</span><span>${fmt(tot)}</span></div>
       ${list.map((t) => {
-        const v = t.direction === 'out' ? (t.myAmount ?? t.amount) : -t.amount;
+        const v = G.myNet(t);
         return `<div class="dl-row">
           <div class="dl-desc">${D(t)}${t.installment ? ` <span class="chip">${t.installment}</span>` : ''}
             <div class="dl-meta">${multi ? `<span class="dl-acc" style="${accs[t.accountId]?.institutionColor ? `--inst:${accs[t.accountId].institutionColor}` : ''}"><span class="dot"></span>${esc(accs[t.accountId]?.name || '')}</span>` : ''}${catChip(t)}${shareChip(t)}</div></div>
-          <div class="dl-val ${v < 0 ? 'pos' : ''}">${v < 0 ? '+' : ''}${fmt(Math.abs(v))}${t.myAmount != null && t.direction === 'out' && t.myAmount !== t.amount ? `<small>de ${fmt(t.amount)}</small>` : ''}</div>
+          <div class="dl-val ${v < 0 ? 'pos' : ''}">${v < 0 ? '+' : ''}${fmt(Math.abs(v))}${t.myAmount != null && t.myAmount !== t.amount ? `<small>de ${fmt(t.amount)}</small>` : ''}</div>
         </div>`;
       }).join('')}</div>`;
   }).join('') || '<p class="muted small">Nenhum gasto nos cartões nos últimos 7 dias.</p>';
@@ -1699,7 +1699,7 @@ function renderPeople() {
   if (!$('#pay-date').value) $('#pay-date').value = iso(todayLocal());
   $('#pd-items').innerHTML = p.items.map((x) => `<tr>
       <td class="date">${brDate(x.date)}</td>
-      <td class="desc">${D(x)}${x.installment ? ` <span class="chip">${x.installment}</span>` : ''}<small>${esc(accs[x.accountId]?.name || '')}</small></td>
+      <td class="desc">${D(x)}${x.installment ? ` <span class="chip">${x.installment}</span>` : ''}${x.scope === 'refund' ? ' <span class="chip">estorno</span>' : ''}<small>${esc(accs[x.accountId]?.name || '')}</small></td>
       <td class="num">${fmt(x.total)}</td><td class="num"><strong>${fmt(x.amount)}</strong></td></tr>`).join('')
     || '<tr><td colspan="4" class="muted">Nenhuma despesa dividida com esta pessoa.</td></tr>';
   $('#pd-payments').innerHTML = p.payments.map((x) => `<li data-pay="${x.id}"><span class="grow">${brDate(x.date)} · <strong>${fmt(x.amount)}</strong>${x.note ? ` <span class="muted small">${esc(x.note)}</span>` : ''}</span>

@@ -13,7 +13,7 @@ import { createAuth } from './lib/auth.js';
 import { startTelegramBot } from './lib/telegram.js';
 import { botCommands } from './lib/bot.js';
 import { createCategorizer } from './lib/categorizer.js';
-import { purchaseKey, stripInstallment, migratePurchaseKeys } from './lib/purchases.js';
+import { purchaseKey, stripInstallment, migratePurchaseKeys, refundLinks } from './lib/purchases.js';
 import { scheduleDaily } from './lib/daily.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -336,6 +336,8 @@ function installmentPlan(tx, bills) {
 const round2 = (v) => Math.round(v * 100) / 100;
 async function annotator() {
   const [{ overrides, rules }, shares] = await Promise.all([store.getCategoryState(), store.getShares()]);
+  // estorno de compra dividida: a pessoa recebe de volta a parte dela (proporcional ao valor estornado)
+  const refunds = shares.length ? refundLinks(await allTransactions()) : new Map();
   const byRule = new Map(rules.map((r) => [r.match, r.category]));
   const byTarget = new Map();
   for (const x of shares) { if (!byTarget.has(x.target)) byTarget.set(x.target, []); byTarget.get(x.target).push(x); }
@@ -345,15 +347,25 @@ async function annotator() {
     const purchase = manual == null && t.purchaseKey ? overrides[`purchase:${t.purchaseKey}`] : undefined;
     const cat = manual ?? purchase ?? byRule.get(ruleKey(t.description));
     if (cat != null) out = { ...out, category: cat, pluggyCategory: t.category, categorySource: manual != null ? 'manual' : purchase != null ? 'purchase' : 'rule' };
-    if (t.direction !== 'out') return out;
+    if (t.direction !== 'out') {
+      const p = t.id && refunds.get(t.id);
+      const src = p && splitOf(p);
+      if (!src) return out;
+      const sh = src.shares.map((x) => ({ personId: x.personId, amount: round2((x.amount / p.amount) * t.amount) }));
+      return { ...out, shares: sh, shareScope: 'refund', refundOf: p.id, myAmount: round2(Math.max(0, t.amount - sh.reduce((a, x) => a + x.amount, 0))) };
+    }
+    return { ...out, ...splitOf(t) };
+  };
+  // divisão de uma compra: { shares, shareScope, myAmount } ou null
+  function splitOf(t) {
     const own = t.id ? byTarget.get(`tx:${t.id}`) : null;
     const list = own || (t.purchaseKey ? byTarget.get(`purchase:${t.purchaseKey}`) : null);
-    if (!list) return out;
+    if (!list) return null;
     // na compra parcelada a divisão é proporcional: vale para parcelas de valor diferente
     const sh = list.map((x) => ({ personId: x.personId, amount: round2(Math.min(t.amount, own ? x.amount : (x.amount / x.baseAmount) * t.amount)) }));
     const others = sh.reduce((a, x) => a + x.amount, 0);
-    return { ...out, shares: sh, shareScope: own ? 'tx' : 'purchase', myAmount: round2(Math.max(0, t.amount - others)) };
-  };
+    return { shares: sh, shareScope: own ? 'tx' : 'purchase', myAmount: round2(Math.max(0, t.amount - others)) };
+  }
 }
 async function categorize(list) {
   const fn = await annotator();
@@ -385,7 +397,8 @@ async function peopleSummary() {
     const items = [];
     for (const t of shared) {
       const sh = t.shares.find((x) => x.personId === p.id);
-      if (sh) items.push({ id: t.id, date: t.date, description: t.description, accountId: t.accountId, installment: t.installment, total: t.amount, amount: sh.amount, scope: t.shareScope });
+      const sign = t.direction === 'out' ? 1 : -1; // estorno abate o que a pessoa deve
+      if (sh) items.push({ id: t.id, date: t.date, description: t.description, accountId: t.accountId, installment: t.installment, total: sign * t.amount, amount: sign * sh.amount, scope: t.shareScope });
     }
     const pays = payments.filter((x) => x.personId === p.id);
     const owed = round2(items.reduce((a, x) => a + x.amount, 0));

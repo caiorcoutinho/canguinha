@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMonths, billResolver, monthlyOnOrAfter, weekStatus, monthStatus, todayAllowance, isCardPayment, ruleKey } from '../public/shared.js';
+import { addMonths, billResolver, monthlyOnOrAfter, weekStatus, monthStatus, todayAllowance, isCardPayment, myNet, ruleKey } from '../public/shared.js';
 
 test('addMonths limita ao último dia do mês', () => {
   assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
@@ -141,4 +141,10 @@ test('billResolver: billId conhecido, ausente, desconhecido recente e antigo; se
   const byDate = billResolver(bills, false);
   assert.equal(byDate({ date: '2026-11-26' }), 'nov');
   assert.equal(byDate({ date: '2026-11-27' }), 'open');
+});
+
+test('myNet: compra e estorno contam só a sua parte', () => {
+  assert.equal(myNet({ direction: 'out', amount: 100, myAmount: 50 }), 50);
+  assert.equal(myNet({ direction: 'in', amount: 100, myAmount: 50 }), -50);
+  assert.equal(myNet({ direction: 'in', amount: 30 }), -30);
 });
