@@ -54,13 +54,14 @@ test('/maria dez: só as despesas das faturas que vencem no mês', async () => {
   assert.match(await cmd.run('xyz'), /Mês inválido/);
   // sem mês: só a fatura aberta (a de novembro já fechou), com o saldo de tudo
   const open = await cmd.run('');
-  assert.match(open, /A pagar: <b>R\$\s30,00/);
+  assert.match(open, /A pagar: <b>R\$\s50,00<\/b> \(R\$\s30,00 \+ R\$\s20,00 previsto\)/);
   assert.match(open, /compra t2/i);
   assert.doesNotMatch(open, /compra t1/i);
   assert.match(open, /Fatura aberta<\/b> · R\$\s40,00/);
   assert.match(open, /Loja 2\/3 .*prevista/);
   assert.match(open, /\/ana_clara out/);
   assert.match(await cmd.run('tudo'), /compra t1/i);
+  assert.match(await cmd.run('tudo'), /\(R\$\s30,00 \+ R\$\s20,00 previsto\)/);
 });
 
 test('/luli pagou nov: registra o que falta da fatura; /luli mostra as fechadas em aberto; mês sem ano é o recente', async () => {
